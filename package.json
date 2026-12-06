@@ -4,8 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vite build",
+    "lint": "tsc --noEmit",
+    "test": "node --test src/lib/order.test.ts src/lib/beta.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

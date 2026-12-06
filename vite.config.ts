@@ -16,6 +16,11 @@ export default defineConfig({
     tailwindcss(),
     viteSingleFile({ removeViteModuleLoader: true }),
   ],
+  server: {
+    host: "0.0.0.0",
+    port: 3000,
+    allowedHosts: true,
+  },
   build: {
     assetsInlineLimit: 100000000, // 100 MB - inlines all images & fonts as base64
     chunkSizeWarningLimit: 100000000,

@@ -5,8 +5,9 @@ import { cutout, type Cutout } from "./lib/cutout";
 import type { CartItem, User } from "./types";
 import Hero from "./components/Hero";
 import { About, Contact, MapSection, Menu, Navbar, scrollToId } from "./components/Sections";
-import { AuthModal, getStoredUser, saveStoredUser } from "./components/AuthModal";
+import { AuthModal } from "./components/AuthModal";
 import { CartDrawer } from "./components/CartDrawer";
+import { clearLegacyAuthStorage } from "./lib/beta";
 import logo from "./assets/images/logo.png";
 
 const COMBO_BURGER = {
@@ -15,17 +16,73 @@ const COMBO_BURGER = {
   price: 4.5,
 };
 
+const CART_STORAGE_KEY = "maghraoui_cart";
+
+function getStoredCart(): CartItem[] {
+  try {
+    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is CartItem =>
+          Boolean(item) &&
+          typeof item.id === "number" &&
+          typeof item.name === "string" &&
+          typeof item.price === "number" &&
+          Number.isFinite(item.price) &&
+          item.price >= 0 &&
+          typeof item.quantity === "number" &&
+          Number.isFinite(item.quantity) &&
+          item.quantity > 0
+      )
+      .map((item) => {
+        const matchedBurger = burgers.find((b) => b.id === item.id);
+        return {
+          ...item,
+          quantity: Math.floor(item.quantity),
+          image: item.image || matchedBurger?.src,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredCart(items: CartItem[]) {
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(CART_STORAGE_KEY);
+      return;
+    }
+    // Strip large base64 data URLs before persisting to avoid QuotaExceededError
+    const serializable = items.map(({ cutUrl: _cutUrl, ...rest }) => rest);
+    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(serializable));
+  } catch {
+    // ignore storage errors when disabled or full
+  }
+}
+
 export default function App() {
   const [cuts, setCuts] = useState<Cutout[] | null>(null);
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => getStoredCart());
   const [cartOpen, setCartOpen] = useState(false);
-  const [user, setUser] = useState<User | null>(() => getStoredUser());
+  const user: User | null = null;
   const [auth, setAuth] = useState<"login" | "signup" | null>(null);
   const [toast, setToast] = useState<{ message: string; icon?: string } | null>(null);
 
   const showToast = (message: string, icon = "🍔") => {
     setToast({ message, icon });
   };
+
+  useEffect(() => {
+    clearLegacyAuthStorage();
+  }, []);
+
+  useEffect(() => {
+    saveStoredCart(cartItems);
+  }, [cartItems]);
 
   useEffect(() => {
     if (!toast) return;
@@ -36,8 +93,21 @@ export default function App() {
   useEffect(() => {
     let alive = true;
     const minWait = new Promise((r) => setTimeout(r, 1400));
-    Promise.all([Promise.all(burgers.map((b) => cutout(b.src))), minWait]).then(([c]) => {
-      if (alive) setCuts(c);
+    const safeCutouts = Promise.all(
+      burgers.map((b) =>
+        cutout(b.src).catch((): Cutout => ({ url: b.src, ratio: 0.78 }))
+      )
+    );
+    Promise.all([safeCutouts, minWait]).then(([c]) => {
+      if (!alive) return;
+      setCuts(c);
+      setCartItems((prev) =>
+        prev.map((item) => {
+          if (item.cutUrl) return item;
+          const idx = burgers.findIndex((b) => b.id === item.id);
+          return idx >= 0 ? { ...item, cutUrl: c[idx].url } : item;
+        })
+      );
     });
     return () => {
       alive = false;
@@ -159,20 +229,6 @@ export default function App() {
     setCartItems([]);
   };
 
-  const handleAuthSuccess = (loggedUser: User, action: "login" | "signup") => {
-    setUser(loggedUser);
-    showToast(
-      action === "login" ? `Welcome back, ${loggedUser.name}!` : `Account created! Welcome, ${loggedUser.name}!`,
-      "🎉"
-    );
-  };
-
-  const handleLogout = () => {
-    saveStoredUser(null);
-    setUser(null);
-    showToast("Logged out successfully", "👋");
-  };
-
   return (
     <div className="bg-black font-sans text-white antialiased">
       {/* Loading Screen */}
@@ -215,13 +271,14 @@ export default function App() {
             onOpenCart={() => setCartOpen(true)}
             user={user}
             onAuth={setAuth}
-            onLogout={handleLogout}
+            onLogout={() => {}}
           />
           <Hero
             cuts={cuts}
             onOrder={(id) => {
-              const b = burgers[id];
-              handleAddToCart(b, cuts[id]);
+              const idx = burgers.findIndex((b) => b.id === id);
+              if (idx < 0) return;
+              handleAddToCart(burgers[idx], cuts[idx]);
               setCartOpen(true);
             }}
             onMore={() => scrollToId("food")}
@@ -237,12 +294,11 @@ export default function App() {
           <About cut={cuts[2]} />
           <Contact />
 
-          {/* Login / Sign Up Modal */}
+          {/* Beta Account Status Modal */}
           <AuthModal
             mode={auth}
             setMode={setAuth}
             onClose={() => setAuth(null)}
-            onSuccess={handleAuthSuccess}
           />
 
           {/* Interactive Cart Drawer */}
@@ -256,13 +312,8 @@ export default function App() {
             onAddDrink={handleAddDrink}
             onClearCart={handleClearCart}
             user={user}
-            onRequireAuth={() => {
-              setCartOpen(false);
-              setAuth("login");
-              showToast("Please log in to complete your checkout", "🔐");
-            }}
-            onOrderSuccess={(orderId) => {
-              showToast(`Order ${orderId} received! Grill is on! 🔥`, "🍔");
+            onOrderPrepared={(orderId) => {
+              showToast(`Test order ${orderId} prepared — demo only, not a real order.`, "📲");
             }}
           />
 

@@ -29,26 +29,6 @@ function offsetOf(i: number, active: number) {
   return Math.round(d);
 }
 
-const Icon = {
-  insta: (
-    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <rect x="3" y="3" width="18" height="18" rx="5" />
-      <circle cx="12" cy="12" r="4" />
-      <circle cx="17.5" cy="6.5" r="1" fill="currentColor" />
-    </svg>
-  ),
-  fb: (
-    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
-      <path d="M13.5 21v-8h2.7l.4-3.2h-3.1V7.8c0-.9.3-1.5 1.6-1.5h1.7V3.4c-.3 0-1.3-.2-2.4-.2-2.4 0-4 1.4-4 4.100v2.500H7.700V13h2.700v8z" />
-    </svg>
-  ),
-  tw: (
-    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
-      <path d="M21 6.500c-.6.300-1.300.5-2 .6.700-.4 1.200-1.100 1.500-1.900-.7.400-1.400.7-2.200.8a3.400 3.400 0 0 0-5.800 3.100A9.700 9.700 0 0 1 5.400 5.500a3.400 3.400 0 0 0 1.100 4.600c-.5 0-1-.2-1.500-.4 0 1.700 1.200 3.100 2.700 3.400-.5.100-1 .2-1.500.1.400 1.300 1.700 2.300 3.200 2.400A6.800 6.800 0 0 1 4 17.100 9.600 9.600 0 0 0 9.200 18.600c6.200 0 9.600-5.100 9.600-9.600v-.4c.7-.5 1.700-1.100 2.200-2.100z" />
-    </svg>
-  ),
-};
-
 export default function Hero({
   cuts,
   onOrder,
@@ -357,46 +337,36 @@ export default function Hero({
         >
           Order Now
         </motion.button>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
           {burgers.map((b, i) => (
             <button
               key={b.id}
               aria-label={`Show ${b.name}`}
               onClick={() => go(i)}
-              className="relative h-1.5 overflow-hidden rounded-full bg-white/20 transition-all"
-              style={{ width: i === active ? 34 : 10 }}
+              className="flex items-center px-1 py-3"
             >
-              {i === active && (
-                <motion.span
-                  key={active}
-                  className="absolute inset-y-0 left-0 bg-[#FFB800]"
-                  initial={{ width: "0%" }}
-                  animate={{ width: "100%" }}
-                  transition={{ duration: 6, ease: "linear" }}
-                />
-              )}
+              <span
+                className="relative block h-1.5 overflow-hidden rounded-full bg-white/20 transition-all"
+                style={{ width: i === active ? 34 : 10 }}
+              >
+                {i === active && (
+                  <motion.span
+                    key={active}
+                    className="absolute inset-y-0 left-0 bg-[#FFB800]"
+                    initial={{ width: "0%" }}
+                    animate={{ width: "100%" }}
+                    transition={{ duration: 6, ease: "linear" }}
+                  />
+                )}
+              </span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* socials */}
-      <motion.div
-        className="absolute bottom-6 left-6 z-40 flex flex-col gap-4 text-white/80"
-        initial={{ opacity: 0, x: -20 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ delay: 1.3 }}
-      >
-        {[Icon.insta, Icon.fb, Icon.tw].map((ic, i) => (
-          <a key={i} href="#" onClick={(e) => e.preventDefault()} className="transition hover:scale-125 hover:text-[#FFB800]">
-            {ic}
-          </a>
-        ))}
-      </motion.div>
-
       {/* counter + more */}
       <motion.div
-        className="absolute bottom-6 right-6 z-40 flex flex-col items-end gap-3"
+        className="absolute bottom-6 right-6 z-40 flex flex-col items-end gap-2"
         initial={{ opacity: 0, x: 20 }}
         animate={{ opacity: 1, x: 0 }}
         transition={{ delay: 1.3 }}
@@ -404,7 +374,7 @@ export default function Hero({
         <div className="font-mono text-xs text-white/50">
           <span className="text-base font-bold text-[#FFB800]">{String(active + 1).padStart(2, "0")}</span> / {String(N).padStart(2, "0")}
         </div>
-        <button onClick={onMore} className="group flex items-center gap-1 text-xs text-white">
+        <button onClick={onMore} className="group flex items-center gap-1 py-2 pl-3 text-xs text-white">
           More
           <span className="transition-transform group-hover:translate-x-1">›</span>
         </button>

@@ -10,10 +10,9 @@ import {
 } from "framer-motion";
 import { burgers, gazouzList, sidesList, friesImg, type Burger, type Drink, type Side } from "../data";
 import type { Cutout } from "../lib/cutout";
+import { BETA_AUTH_STATUS, BETA_CONTACT_STATUS, DEMO_SITE_STATUS } from "../lib/beta";
 import type { User } from "../types";
 import logo from "../assets/images/logo.png";
-
-export { AuthModal, getStoredUser, saveStoredUser } from "./AuthModal";
 
 const AMBER = "#FFB800";
 
@@ -69,9 +68,23 @@ export function Navbar({
       animate={{ y: 0, opacity: 1 }}
       transition={{ delay: 0.6, duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
       className={`fixed inset-x-0 top-0 z-50 transition-colors duration-500 ${
-        solid || open ? "bg-black/80 backdrop-blur-md" : "bg-transparent"
+        solid || open ? "bg-black/85 backdrop-blur-md" : "bg-transparent"
       }`}
     >
+      {/* Public Demo Notice Bar */}
+      <div
+        role="note"
+        aria-label="Demo site notice"
+        className="border-b border-[#FFB800]/30 bg-zinc-950/95 px-3 py-1.5 text-center backdrop-blur-md"
+      >
+        <div className="mx-auto flex max-w-[1500px] flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10px] leading-snug text-white/85 sm:text-xs">
+          <span className="rounded border border-[#FFB800]/50 bg-[#FFB800]/15 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-[#FFB800]">
+            {DEMO_SITE_STATUS.badge}
+          </span>
+          <span>{DEMO_SITE_STATUS.bannerMessage}</span>
+        </div>
+      </div>
+
       <div className="mx-auto flex max-w-[1500px] items-center justify-between px-5 py-3 md:px-8">
         <button onClick={() => scrollToId("home")} className="group flex items-center gap-2.5">
           <motion.img
@@ -82,21 +95,26 @@ export function Navbar({
             transition={{ duration: 0.8 }}
           />
           <div className="flex flex-col text-left">
-            <span className="text-xs font-black tracking-wider text-white transition-colors group-hover:text-[#FFB800]">
-              MAGHRAOUI
-            </span>
-            <span className="text-[9px] font-semibold tracking-[0.22em] text-[#FFB800] -mt-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-black tracking-wider text-white transition-colors group-hover:text-[#FFB800]">
+                MAGHRAOUI
+              </span>
+              <span className="rounded border border-[#FFB800]/40 bg-[#FFB800]/10 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-widest text-[#FFB800]">
+                {BETA_AUTH_STATUS.badge}
+              </span>
+            </div>
+            <span className="text-[9px] font-semibold tracking-[0.22em] text-[#FFB800] -mt-0.5">
               RESTAU
             </span>
           </div>
         </button>
 
-        <nav className="hidden items-center gap-9 text-[13px] text-white md:flex">
+        <nav className="hidden items-center gap-5 text-[13px] text-white md:flex lg:gap-9">
           {links.map(([label, id]) => (
             <button
               key={id}
               onClick={() => scrollToId(id)}
-              className="relative py-1 transition-colors hover:text-[#FFB800]"
+              className="relative whitespace-nowrap py-1 transition-colors hover:text-[#FFB800]"
             >
               {label}
               {current === id && (
@@ -109,7 +127,7 @@ export function Navbar({
           ))}
         </nav>
 
-        <div className="flex items-center gap-3 md:gap-4 text-[13px]">
+        <div className="flex items-center gap-2.5 text-[13px] md:gap-4">
           {/* Cart button */}
           <button
             onClick={onOpenCart}
@@ -150,7 +168,7 @@ export function Navbar({
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
                 onClick={onLogout}
-                className="rounded-full border border-white/20 bg-white/5 px-3 py-1.5 text-xs text-white/70 transition hover:border-red-500 hover:bg-red-500/20 hover:text-white"
+                className="whitespace-nowrap rounded-full border border-white/20 bg-white/5 px-3 py-1.5 text-xs text-white/70 transition hover:border-red-500 hover:bg-red-500/20 hover:text-white"
                 title="Log Out"
               >
                 Log Out
@@ -160,7 +178,7 @@ export function Navbar({
             <div className="flex items-center gap-2">
               <button
                 onClick={() => onAuth("signup")}
-                className="hidden text-white transition hover:text-[#FFB800] sm:block text-xs font-semibold px-2 py-1"
+                className="hidden whitespace-nowrap px-2 py-1 text-xs font-semibold text-white transition hover:text-[#FFB800] sm:block"
               >
                 Sign Up
               </button>
@@ -168,7 +186,7 @@ export function Navbar({
                 onClick={() => onAuth("login")}
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                className="rounded-full bg-[#d6303f] px-4 py-1.5 text-xs font-bold text-white shadow hover:bg-[#e63946]"
+                className="whitespace-nowrap rounded-full bg-[#d6303f] px-4 py-1.5 text-xs font-bold text-white shadow hover:bg-[#e63946]"
               >
                 Log In
               </motion.button>
@@ -176,7 +194,11 @@ export function Navbar({
           )}
 
           {/* Mobile hamburger */}
-          <button className="text-white md:hidden" onClick={() => setOpen((o) => !o)} aria-label="Menu">
+          <button
+            className="flex h-10 w-10 items-center justify-center rounded-full text-white md:hidden"
+            onClick={() => setOpen((o) => !o)}
+            aria-label="Menu"
+          >
             <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2">
               <path d={open ? "M6 6l12 12M18 6L6 18" : "M4 7h16M4 12h16M4 17h16"} strokeLinecap="round" />
             </svg>
@@ -763,7 +785,6 @@ export function About({ cut }: { cut: Cutout }) {
 
 /* ------------------------------ CONTACT ------------------------------ */
 export function Contact() {
-  const [sent, setSent] = useState(false);
   return (
     <section id="contact" className="bg-gradient-to-b from-black to-zinc-950 px-5 pb-10 pt-28 md:px-10">
       <div className="mx-auto max-w-[900px]">
@@ -772,40 +793,48 @@ export function Contact() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setSent(true);
-              setTimeout(() => setSent(false), 4000);
             }}
+            aria-disabled={!BETA_CONTACT_STATUS.canSubmit}
             className="grid gap-4 rounded-3xl border border-white/10 bg-white/[0.03] p-6 md:grid-cols-2 md:p-10"
           >
+            <div
+              role="status"
+              className="rounded-2xl border border-[#FFB800]/30 bg-[#FFB800]/5 p-4 text-xs leading-relaxed text-white/80 md:col-span-2"
+            >
+              <div className="font-bold uppercase tracking-wider text-[#FFB800]">
+                {BETA_CONTACT_STATUS.title}
+              </div>
+              <p className="mt-1 text-white/70">{BETA_CONTACT_STATUS.message}</p>
+            </div>
             {["Name", "Email"].map((p) => (
               <input
                 key={p}
-                required
+                disabled={!BETA_CONTACT_STATUS.canSubmit}
                 type={p === "Email" ? "email" : "text"}
                 placeholder={p}
-                className="rounded-xl border border-white/10 bg-black/60 px-4 py-3 text-white outline-none transition focus:border-[#FFB800]"
+                aria-label={p}
+                className="cursor-not-allowed rounded-xl border border-white/10 bg-black/60 px-4 py-3 text-white/40 outline-none opacity-60"
               />
             ))}
             <textarea
-              required
+              disabled={!BETA_CONTACT_STATUS.canSubmit}
               rows={4}
               placeholder="Your message"
-              className="rounded-xl border border-white/10 bg-black/60 px-4 py-3 text-white outline-none transition focus:border-[#FFB800] md:col-span-2"
+              aria-label="Your message"
+              className="cursor-not-allowed rounded-xl border border-white/10 bg-black/60 px-4 py-3 text-white/40 outline-none opacity-60 md:col-span-2"
             />
-            <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.97 }}
-              className={`rounded-full py-3 font-bold transition md:col-span-2 ${
-                sent ? "bg-emerald-500 text-black" : "bg-[#FFB800] text-black hover:bg-white"
-              }`}
+            <button
+              type="submit"
+              disabled={!BETA_CONTACT_STATUS.canSubmit}
+              className="cursor-not-allowed rounded-full border border-white/15 bg-white/5 py-3 font-bold text-white/50 md:col-span-2"
             >
-              {sent ? "Message sent — thank you! 🍔" : "Send message"}
-            </motion.button>
+              {BETA_CONTACT_STATUS.buttonLabel}
+            </button>
           </form>
         </Reveal>
         <div className="mt-16 flex flex-col items-center justify-between gap-3 border-t border-white/10 pt-6 text-xs text-white/40 sm:flex-row">
           <span>© {new Date().getFullYear()} Maghraoui Restau. All rights reserved.</span>
-          <span>Crafted with cheese & code.</span>
+          <span>Public Demo · Test WhatsApp Ordering Only</span>
         </div>
       </div>
     </section>
