@@ -80,14 +80,15 @@ jobs:
       - name: Run unit tests, TypeScript checks, build & security rules lint
         run: |
           mkdir -p .ci-logs
-          npm run lint | tee .ci-logs/frontend-lint.log
-          npm run build | tee .ci-logs/frontend-build.log
-          npm test | tee .ci-logs/frontend-unit-tests.log
-          npx eslint firestore.rules | tee .ci-logs/eslint-firestore-rules.log
-          npx eslint DRAFT_firestore.rules | tee .ci-logs/eslint-draft-rules.log
-          npm --prefix functions run build | tee .ci-logs/functions-build.log
-          npm --prefix functions run lint | tee .ci-logs/functions-lint.log
-          npm --prefix functions test | tee .ci-logs/functions-unit-tests.log
+          set -o pipefail
+          npm run lint 2>&1 | tee .ci-logs/frontend-lint.log
+          npm run build 2>&1 | tee .ci-logs/frontend-build.log
+          npm test 2>&1 | tee .ci-logs/frontend-unit-tests.log
+          npx eslint firestore.rules 2>&1 | tee .ci-logs/eslint-firestore-rules.log
+          npx eslint DRAFT_firestore.rules 2>&1 | tee .ci-logs/eslint-draft-rules.log
+          npm --prefix functions run build 2>&1 | tee .ci-logs/functions-build.log
+          npm --prefix functions run lint 2>&1 | tee .ci-logs/functions-lint.log
+          npm --prefix functions test 2>&1 | tee .ci-logs/functions-unit-tests.log
 
       - name: Run Firestore and Storage security rules emulator tests
         run: |
