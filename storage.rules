@@ -1,0 +1,115 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFileName(name) {
+      return name is string && name.size() >= 3 && name.size() <= 120 && name.matches('^[a-zA-Z0-9_.-]+$');
+    }
+
+    function restaurantDoc(restaurantId) {
+      return firestore.get(/databases/ai-studio-restaumaghraoui-42cba512-4475-49fd-ba7e-71ba67a11bb3/documents/restaurants/$(restaurantId));
+    }
+
+    function restaurantExists(restaurantId) {
+      return firestore.exists(/databases/ai-studio-restaumaghraoui-42cba512-4475-49fd-ba7e-71ba67a11bb3/documents/restaurants/$(restaurantId));
+    }
+
+    function memberDoc(restaurantId) {
+      return firestore.get(/databases/ai-studio-restaumaghraoui-42cba512-4475-49fd-ba7e-71ba67a11bb3/documents/restaurants/$(restaurantId)/members/$(request.auth.uid));
+    }
+
+    function memberExists(restaurantId) {
+      return firestore.exists(/databases/ai-studio-restaumaghraoui-42cba512-4475-49fd-ba7e-71ba67a11bb3/documents/restaurants/$(restaurantId)/members/$(request.auth.uid));
+    }
+
+    function adminDoc() {
+      return firestore.get(/databases/ai-studio-restaumaghraoui-42cba512-4475-49fd-ba7e-71ba67a11bb3/documents/platformAdmins/$(request.auth.uid));
+    }
+
+    function isPlatformOwner() {
+      return isVerifiedUser() &&
+        request.auth.token.platformRole == 'platform_owner' &&
+        firestore.exists(/databases/ai-studio-restaumaghraoui-42cba512-4475-49fd-ba7e-71ba67a11bb3/documents/platformAdmins/$(request.auth.uid)) &&
+        adminDoc().data.role == 'platform_owner' &&
+        adminDoc().data.status == 'active';
+    }
+
+    function isActiveRestaurantOwner(restaurantId) {
+      return isVerifiedUser() &&
+        restaurantExists(restaurantId) &&
+        restaurantDoc(restaurantId).data.status == 'active' &&
+        memberExists(restaurantId) &&
+        memberDoc(restaurantId).data.status == 'active' &&
+        memberDoc(restaurantId).data.restaurantId == restaurantId &&
+        memberDoc(restaurantId).data.role == 'restaurant_owner';
+    }
+
+    function isActiveRestaurantMember(restaurantId) {
+      return isVerifiedUser() &&
+        restaurantExists(restaurantId) &&
+        restaurantDoc(restaurantId).data.status == 'active' &&
+        memberExists(restaurantId) &&
+        memberDoc(restaurantId).data.status == 'active' &&
+        memberDoc(restaurantId).data.restaurantId == restaurantId;
+    }
+
+    function isPublishedStorefrontAsset(restaurantId) {
+      return restaurantExists(restaurantId) &&
+        restaurantDoc(restaurantId).data.isPublished == true &&
+        restaurantDoc(restaurantId).data.status == 'active';
+    }
+
+    function isSafeImageUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType is string &&
+        request.resource.contentType.matches('image/(jpeg|png|webp|avif)');
+    }
+
+    // Tenant storefront branding & menu images:
+    // - Public get ONLY when restaurant is published and active (no bucket list)
+    // - Uploads/deletes restricted to active restaurant_owner (staff explicitly excluded) or platform_owner
+    // - MIME type restricted strictly to safe raster images (no SVG/HTML/script uploads)
+    match /restaurants/{restaurantId}/{assetFolder}/{fileName} {
+      allow get: if isValidId(restaurantId) &&
+        isValidFileName(fileName) &&
+        assetFolder in ['branding', 'menu'] && (
+          isPublishedStorefrontAsset(restaurantId) ||
+          isActiveRestaurantMember(restaurantId) ||
+          isPlatformOwner()
+        );
+
+      allow create, update: if isValidId(restaurantId) &&
+        isValidFileName(fileName) &&
+        assetFolder in ['branding', 'menu'] &&
+        isSafeImageUpload() && (
+          isActiveRestaurantOwner(restaurantId) ||
+          isPlatformOwner()
+        );
+
+      allow delete: if isValidId(restaurantId) &&
+        isValidFileName(fileName) &&
+        assetFolder in ['branding', 'menu'] && (
+          isActiveRestaurantOwner(restaurantId) ||
+          isPlatformOwner()
+        );
+    }
+  }
+}

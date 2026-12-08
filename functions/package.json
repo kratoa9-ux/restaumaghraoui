@@ -1,0 +1,23 @@
+{
+  "name": "maghraoui-saas-functions",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": "22"
+  },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "lint": "tsc --noEmit",
+    "test": "tsc && node --test lib/logic.test.js",
+    "test:emulator": "tsc && firebase --project demo-bigburger-saas emulators:exec --only auth,functions,firestore \"node --test lib/emulator.integration.test.js\""
+  },
+  "dependencies": {
+    "firebase-admin": "^13.4.0",
+    "firebase-functions": "^6.3.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

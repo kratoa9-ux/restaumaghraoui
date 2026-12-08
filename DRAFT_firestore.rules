@@ -1,0 +1,362 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------
+    // Shared Hardened Primitives
+    // ------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 64 && slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$');
+    }
+
+    function isSafeImageUrl(url) {
+      return url is string &&
+        url.size() <= 512 &&
+        (url == '' || url.matches('^https://.*') || url.matches('^/[a-zA-Z0-9_./-]+$'));
+    }
+
+    function isPlatformOwner() {
+      return isVerifiedUser() &&
+        request.auth.token.platformRole == 'platform_owner' &&
+        exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.role == 'platform_owner' &&
+        get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function restaurantDoc(restaurantId) {
+      return get(/databases/$(database)/documents/restaurants/$(restaurantId));
+    }
+
+    function restaurantExists(restaurantId) {
+      return exists(/databases/$(database)/documents/restaurants/$(restaurantId));
+    }
+
+    function isActiveRestaurant(restaurantId) {
+      return restaurantExists(restaurantId) && restaurantDoc(restaurantId).data.status == 'active';
+    }
+
+    function isPublishedRestaurantData(data) {
+      return data.isPublished == true && data.status == 'active';
+    }
+
+    function memberDoc(restaurantId) {
+      return get(/databases/$(database)/documents/restaurants/$(restaurantId)/members/$(request.auth.uid));
+    }
+
+    function isActiveMember(restaurantId) {
+      return isVerifiedUser() &&
+        isActiveRestaurant(restaurantId) &&
+        exists(/databases/$(database)/documents/restaurants/$(restaurantId)/members/$(request.auth.uid)) &&
+        memberDoc(restaurantId).data.status == 'active' &&
+        memberDoc(restaurantId).data.restaurantId == restaurantId;
+    }
+
+    function hasTenantRole(restaurantId, allowedRoles) {
+      return isActiveMember(restaurantId) && memberDoc(restaurantId).data.role in allowedRoles;
+    }
+
+    // ------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap Helpers)
+    // ------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || isSafeImageUrl(data.photoURL)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMenuCategory(data, restaurantId, categoryId) {
+      return data.keys().hasAll(['id', 'restaurantId', 'name', 'navLabel', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'restaurantId', 'name', 'navLabel', 'kicker', 'title', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) && data.id == categoryId &&
+        isValidId(data.restaurantId) && data.restaurantId == restaurantId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.navLabel is string && data.navLabel.size() >= 1 && data.navLabel.size() <= 40 &&
+        (!('kicker' in data) || (data.kicker is string && data.kicker.size() <= 80)) &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 80)) &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMenuItem(data, restaurantId, itemId) {
+      return data.keys().hasAll([
+          'id', 'restaurantId', 'categoryId', 'name', 'tagline', 'description',
+          'price', 'imageUrl', 'isAvailable', 'isFeaturedInHero', 'isUpsell',
+          'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'restaurantId', 'categoryId', 'name', 'tagline', 'description',
+          'price', 'imageUrl', 'imageStoragePath', 'kcal', 'volume', 'tag', 'glow', 'useCutout',
+          'isAvailable', 'isFeaturedInHero', 'isUpsell', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == itemId &&
+        isValidId(data.restaurantId) && data.restaurantId == restaurantId &&
+        isValidId(data.categoryId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.tagline is string && data.tagline.size() <= 120 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.price is number && data.price >= 0 && data.price <= 10000 &&
+        isSafeImageUrl(data.imageUrl) &&
+        (!('imageStoragePath' in data) || (
+          data.imageStoragePath is string &&
+          data.imageStoragePath.size() >= 1 &&
+          data.imageStoragePath.size() <= 300 &&
+          data.imageStoragePath.matches('^restaurants/' + restaurantId + '/menu/[a-zA-Z0-9_.-]+$')
+        )) &&
+        (!('kcal' in data) || (data.kcal is number && data.kcal >= 0 && data.kcal <= 10000)) &&
+        (!('volume' in data) || (data.volume is string && data.volume.size() <= 32)) &&
+        (!('tag' in data) || (data.tag is string && data.tag.size() <= 40)) &&
+        (!('glow' in data) || (data.glow is string && data.glow.size() <= 64)) &&
+        (!('useCutout' in data) || data.useCutout is bool) &&
+        data.isAvailable is bool &&
+        data.isFeaturedInHero is bool &&
+        data.isUpsell is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------
+    // Startup Connection Health Check Document
+    // ------------------------------------------------------------
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // ------------------------------------------------------------
+    // Server-Only Rate Limit Buckets
+    // ------------------------------------------------------------
+    match /rateLimits/{bucketId} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------
+    // Collection Group Query for User's Own Active Memberships
+    // ------------------------------------------------------------
+    match /{path=**}/members/{memberUid} {
+      allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------
+    // User Profiles (Strict PII Isolation & Zero Role Fields)
+    // ------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isPlatformOwner());
+      allow list: if isPlatformOwner();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        request.auth.uid == userId &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------
+    // Platform Admin Registry (Server/Admin SDK Managed Only)
+    // ------------------------------------------------------------
+    match /platformAdmins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isPlatformOwner());
+      allow list: if isPlatformOwner();
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------
+    // Public Storefronts (Direct Get by Slug Only; No Directory Listing)
+    // ------------------------------------------------------------
+    match /publicStorefronts/{slug} {
+      allow get: if isValidSlug(slug) && (
+        resource == null ||
+        isPublishedRestaurantData(existing()) ||
+        isPlatformOwner()
+      );
+      allow list: if isPlatformOwner();
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------
+    // Private Restaurants & Tenant Subcollections (Master Gate)
+    // ------------------------------------------------------------
+    match /restaurants/{restaurantId} {
+      allow get: if isValidId(restaurantId) && (isActiveMember(restaurantId) || isPlatformOwner());
+      allow list: if isPlatformOwner();
+      allow create, update, delete: if false;
+
+      // Server-Managed Tenant Members
+      match /members/{memberUid} {
+        allow get: if isVerifiedUser() && isValidId(restaurantId) && isValidId(memberUid) && (
+          (isActiveRestaurant(restaurantId) && request.auth.uid == memberUid) ||
+          hasTenantRole(restaurantId, ['restaurant_owner']) ||
+          isPlatformOwner()
+        );
+        allow list: if hasTenantRole(restaurantId, ['restaurant_owner']) || isPlatformOwner();
+        allow create, update, delete: if false;
+      }
+
+      // Server-Managed Tenant Invitations (Pending & Email-Verified Only)
+      match /invitations/{inviteId} {
+        allow get: if isVerifiedUser() && isValidId(restaurantId) && isValidId(inviteId) && (
+          (
+            isActiveRestaurant(restaurantId) &&
+            existing().status == 'pending' &&
+            request.auth.token.email is string &&
+            existing().email == request.auth.token.email.lower()
+          ) ||
+          hasTenantRole(restaurantId, ['restaurant_owner']) ||
+          isPlatformOwner()
+        );
+        allow list: if hasTenantRole(restaurantId, ['restaurant_owner']) || isPlatformOwner();
+        allow create, update, delete: if false;
+      }
+
+      // Menu Categories (Public: Active Only; Writes: restaurant_owner or platform_owner)
+      match /menuCategories/{categoryId} {
+        allow get: if isValidId(restaurantId) && isValidId(categoryId) && (
+          (existing().isActive == true && restaurantExists(restaurantId) && isPublishedRestaurantData(restaurantDoc(restaurantId).data)) ||
+          isActiveMember(restaurantId) ||
+          isPlatformOwner()
+        );
+        allow list: if (existing().isActive == true && restaurantExists(restaurantId) && isPublishedRestaurantData(restaurantDoc(restaurantId).data)) ||
+          isActiveMember(restaurantId) ||
+          isPlatformOwner();
+
+        allow create: if isVerifiedUser() &&
+          isValidId(restaurantId) &&
+          isValidId(categoryId) &&
+          isValidMenuCategory(incoming(), restaurantId, categoryId) &&
+          restaurantExists(restaurantId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            hasTenantRole(restaurantId, ['restaurant_owner']) ||
+            isPlatformOwner()
+          );
+
+        allow update: if isVerifiedUser() &&
+          isValidId(restaurantId) &&
+          isValidId(categoryId) &&
+          isValidMenuCategory(incoming(), restaurantId, categoryId) &&
+          restaurantExists(restaurantId) &&
+          incoming().id == existing().id &&
+          incoming().restaurantId == existing().restaurantId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'navLabel', 'kicker', 'title', 'sortOrder', 'isActive', 'updatedAt']) && (
+            hasTenantRole(restaurantId, ['restaurant_owner']) ||
+            isPlatformOwner()
+          );
+
+        allow delete: if isValidId(restaurantId) && isValidId(categoryId) && (
+          hasTenantRole(restaurantId, ['restaurant_owner']) ||
+          isPlatformOwner()
+        );
+      }
+
+      // Menu Items (Public: Available Only; Staff: Availability Toggle Only; Owner: Full CRUD)
+      match /menuItems/{itemId} {
+        allow get: if isValidId(restaurantId) && isValidId(itemId) && (
+          (existing().isAvailable == true && restaurantExists(restaurantId) && isPublishedRestaurantData(restaurantDoc(restaurantId).data)) ||
+          isActiveMember(restaurantId) ||
+          isPlatformOwner()
+        );
+        allow list: if (existing().isAvailable == true && restaurantExists(restaurantId) && isPublishedRestaurantData(restaurantDoc(restaurantId).data)) ||
+          isActiveMember(restaurantId) ||
+          isPlatformOwner();
+
+        allow create: if isVerifiedUser() &&
+          isValidId(restaurantId) &&
+          isValidId(itemId) &&
+          isValidMenuItem(incoming(), restaurantId, itemId) &&
+          restaurantExists(restaurantId) &&
+          exists(/databases/$(database)/documents/restaurants/$(restaurantId)/menuCategories/$(incoming().categoryId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            hasTenantRole(restaurantId, ['restaurant_owner']) ||
+            isPlatformOwner()
+          );
+
+        allow update: if isVerifiedUser() &&
+          isValidId(restaurantId) &&
+          isValidId(itemId) &&
+          isValidMenuItem(incoming(), restaurantId, itemId) &&
+          restaurantExists(restaurantId) &&
+          exists(/databases/$(database)/documents/restaurants/$(restaurantId)/menuCategories/$(incoming().categoryId)) &&
+          incoming().id == existing().id &&
+          incoming().restaurantId == existing().restaurantId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            (
+              (hasTenantRole(restaurantId, ['restaurant_owner']) || isPlatformOwner()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'categoryId', 'name', 'tagline', 'description', 'price', 'imageUrl',
+                'imageStoragePath', 'kcal', 'volume', 'tag', 'glow', 'useCutout', 'isAvailable',
+                'isFeaturedInHero', 'isUpsell', 'sortOrder', 'updatedAt'
+              ])
+            ) || (
+              hasTenantRole(restaurantId, ['restaurant_staff']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['isAvailable', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isValidId(restaurantId) && isValidId(itemId) && (
+          hasTenantRole(restaurantId, ['restaurant_owner']) ||
+          isPlatformOwner()
+        );
+      }
+
+      // Server-Created & Server-Transitioned Tenant Orders (Customer PII Isolated)
+      match /orders/{orderId} {
+        allow get: if isValidId(restaurantId) && isValidId(orderId) && (
+          hasTenantRole(restaurantId, ['restaurant_owner', 'restaurant_staff']) ||
+          isPlatformOwner()
+        );
+        allow list: if hasTenantRole(restaurantId, ['restaurant_owner', 'restaurant_staff']) ||
+          isPlatformOwner();
+        allow create, update, delete: if false;
+      }
+    }
+  }
+}

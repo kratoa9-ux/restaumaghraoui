@@ -1,6 +1,9 @@
+import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import logo from "../assets/images/logo.png";
 import { BETA_AUTH_STATUS } from "../lib/beta";
+import { getSafeFirebaseErrorMessage } from "../lib/firebase/client";
+import { useAuth } from "../hooks/useAuth";
 
 export function AuthModal({
   mode,
@@ -11,6 +14,25 @@ export function AuthModal({
   setMode: (m: "login" | "signup") => void;
   onClose: () => void;
 }) {
+  const { signInWithGoogle } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleGoogleSignIn = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await signInWithGoogle();
+      onClose();
+    } catch (err) {
+      setError(
+        getSafeFirebaseErrorMessage(err, "Google sign-in could not be completed.")
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <AnimatePresence>
       {mode && (
@@ -60,7 +82,7 @@ export function AuthModal({
               </div>
             </div>
 
-            {/* Tab switch (kept for layout continuity, disabled action) */}
+            {/* Tab switch */}
             <div className="mb-5 flex rounded-full bg-white/5 p-1 text-xs">
               {(["login", "signup"] as const).map((m) => (
                 <button
@@ -79,38 +101,37 @@ export function AuthModal({
               ))}
             </div>
 
-            {/* Beta notice */}
             <div className="rounded-2xl border border-[#FFB800]/30 bg-[#FFB800]/5 p-5 text-center">
               <div className="text-xs font-black uppercase tracking-wider text-[#FFB800]">
-                {BETA_AUTH_STATUS.title}
+                Sign In with Google
               </div>
               <p className="mt-2 text-xs leading-relaxed text-white/75">
-                {BETA_AUTH_STATUS.message}
+                Sign in with your Google account via Firebase Auth, or test the storefront directly with Guest Checkout.
               </p>
             </div>
 
-            {/* Disabled form preview (no localStorage or fake auth) */}
-            <div className="mt-4 flex flex-col gap-3 opacity-50">
-              <input
-                disabled
-                type="email"
-                placeholder="Email unavailable in Demo"
-                aria-label="Email unavailable in Demo"
-                className="w-full cursor-not-allowed rounded-xl border border-white/10 bg-black/60 px-4 py-2.5 text-sm text-white/50 outline-none"
-              />
-              <button
-                type="button"
-                disabled
-                className="w-full cursor-not-allowed rounded-full border border-white/15 bg-white/5 py-3 text-xs font-black uppercase tracking-wider text-white/50"
+            {error && (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200"
               >
-                {mode === "login" ? "Sign In Disabled in Demo" : "Registration Disabled in Demo"}
-              </button>
-            </div>
+                {error}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleGoogleSignIn}
+              className="mt-4 w-full rounded-full border border-[#FFB800]/40 bg-white/10 py-3 text-xs font-black uppercase tracking-wider text-white transition hover:border-[#FFB800] hover:bg-[#FFB800]/15 disabled:opacity-50"
+            >
+              {busy ? "Signing In…" : "Continue with Google"}
+            </button>
 
             <button
               type="button"
               onClick={onClose}
-              className="mt-4 w-full rounded-full bg-[#FFB800] py-3 text-xs font-black uppercase tracking-wider text-black transition hover:bg-white"
+              className="mt-3 w-full rounded-full bg-[#FFB800] py-3 text-xs font-black uppercase tracking-wider text-black transition hover:bg-white"
             >
               Continue as Guest
             </button>

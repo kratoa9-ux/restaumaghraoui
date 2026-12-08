@@ -1,0 +1,21 @@
+[debug] [2026-12-08T10:59:08.387Z] ----------------------------------------------------------------------
+[debug] [2026-12-08T10:59:08.390Z] Command:       /usr/local/bin/node /usr/local/bin/firebase emulators:exec --only auth,functions,firestore node --test lib/emulator.integration.test.js
+[debug] [2026-12-08T10:59:08.390Z] CLI Version:   15.37.0
+[debug] [2026-12-08T10:59:08.390Z] Platform:      linux
+[debug] [2026-12-08T10:59:08.391Z] Node Version:  v22.23.5
+[debug] [2026-12-08T10:59:08.391Z] Detected Agent: unknown
+[debug] [2026-12-08T10:59:08.391Z] Time:          Tue Dec 08 2026 10:59:08 GMT+0000 (Coordinated Universal Time)
+[debug] [2026-12-08T10:59:08.391Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-08T10:59:08.410Z] >>> [apiv2][query] GET https://firebase-public.firebaseio.com/cli.json [none]
+[debug] [2026-12-08T10:59:10.162Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-08T10:59:10.206Z] Running auto auth
+[debug] [2026-12-08T10:59:10.220Z] Could not find VSCode notification endpoint: TypeError: fetch failed. If you are not running the Firebase SQL Connect VSCode extension, this is expected and not an issue.
+[info] i  emulators: Shutting down emulators. {"metadata":{"emulator":{"name":"hub"},"message":"Shutting down emulators."}}
+[debug] [2026-12-08T10:59:10.225Z] Could not find VSCode notification endpoint: TypeError: fetch failed. If you are not running the Firebase SQL Connect VSCode extension, this is expected and not an issue.
+[debug] [2026-12-08T10:59:10.226Z] Error: spawn java ENOENT
+    at ChildProcess._handle.onexit (node:internal/child_process:285:19)
+    at onErrorNT (node:internal/child_process:483:16)
+    at process.processTicksAndRejections (node:internal/process/task_queues:89:21)
+[error] 
+[error] Error: Could not spawn `java -version`. Please make sure Java is installed and on your system PATH.

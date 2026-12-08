@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { CartItem, User } from "../types";
+import type { MenuItem, PublicStorefront } from "../types/tenant";
 import { gazouzList, friesImg, type Drink } from "../data";
 import { DEMO_SITE_STATUS } from "../lib/beta";
+import {
+  callCreateOrder,
+  getAppCheckStatus,
+  getSafeFirebaseErrorMessage,
+} from "../lib/firebase/client";
 import {
   buildWhatsAppOrderUrl,
   calculateOrderTotals,
@@ -11,6 +17,7 @@ import {
   generateOrderReference,
   getWhatsAppConfigStatus,
   validateOrderInput,
+  type OrderTotals,
   type OrderValidationErrors,
 } from "../lib/order";
 
@@ -35,28 +42,41 @@ export function CartDrawer({
   onRemoveItem,
   onAddCombo,
   onAddDrink,
+  onAddMenuItem,
   onClearCart,
   user,
+  storefront,
+  isLiveTenant,
+  upsellItems = [],
   onOrderPrepared,
 }: {
   open: boolean;
   onClose: () => void;
   items: CartItem[];
-  onUpdateQty: (id: number, delta: number) => void;
-  onRemoveItem: (id: number) => void;
+  onUpdateQty: (id: string | number, delta: number) => void;
+  onRemoveItem: (id: string | number) => void;
   onAddCombo: () => void;
   onAddDrink: (drink: Drink) => void;
+  onAddMenuItem?: (item: MenuItem) => void;
   onClearCart: () => void;
   user: User | null;
-  onOrderPrepared: (orderRef: string) => void;
+  storefront: PublicStorefront;
+  isLiveTenant: boolean;
+  upsellItems?: MenuItem[];
+  onOrderPrepared: (orderRef: string, isLive?: boolean) => void;
 }) {
   const [step, setStep] = useState<DrawerStep>("cart");
   const [address, setAddress] = useState("");
   const [phone, setPhone] = useState("");
   const [customerName, setCustomerName] = useState(user?.name || "");
   const [errors, setErrors] = useState<OrderValidationErrors>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [orderRef, setOrderRef] = useState("");
   const [orderMessage, setOrderMessage] = useState("");
+  const [serverTotals, setServerTotals] = useState<Pick<
+    OrderTotals,
+    "subtotal" | "deliveryFee" | "total"
+  > | null>(null);
   const [whatsappUrl, setWhatsappUrl] = useState<string | null>(null);
   const [whatsappOpened, setWhatsappOpened] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -65,22 +85,26 @@ export function CartDrawer({
   const lastSignatureRef = useRef<string | null>(null);
   const isSubmittingRef = useRef(false);
 
+  const currencySymbol = storefront.ordering.currencySymbol || "$";
+
   useEffect(() => {
-    if (user?.name && !customerName.trim()) {
-      setCustomerName(user.name);
-    }
-  }, [user, customerName]);
+    const trimmedName = user?.name?.trim();
+    if (!trimmedName) return;
+    setCustomerName((prev) => (prev.trim() ? prev : trimmedName));
+  }, [user?.name]);
 
   useEffect(() => {
     if (items.length === 0 && step !== "cart") {
       setStep("cart");
       lastSignatureRef.current = null;
+      setServerTotals(null);
     }
   }, [items.length, step]);
 
-  const totals = calculateOrderTotals(items);
+  const totals = calculateOrderTotals(items, storefront.deliveryConfig);
   const configuredWhatsAppNumber = import.meta.env.VITE_WHATSAPP_NUMBER;
   const whatsappConfig = getWhatsAppConfigStatus(configuredWhatsAppNumber);
+  const appCheckStatus = getAppCheckStatus();
 
   const handleStartCheckout = () => {
     if (items.length === 0) return;
@@ -88,10 +112,11 @@ export function CartDrawer({
       setCustomerName(user.name);
     }
     setErrors({});
+    setSubmitError(null);
     setStep("checkout");
   };
 
-  const handlePrepareWhatsAppOrder = (e: React.FormEvent) => {
+  const handlePrepareWhatsAppOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingRef.current) return;
     if (items.length === 0) {
@@ -112,6 +137,7 @@ export function CartDrawer({
 
     isSubmittingRef.current = true;
     setIsPreparing(true);
+    setSubmitError(null);
 
     try {
       setErrors({});
@@ -121,31 +147,73 @@ export function CartDrawer({
 
       const signature = buildOrderSignature(items, validation.sanitized);
 
-      // Prevent duplicate order references if the exact same order is re-reviewed
+      // Prevent duplicate order creation if the exact same payload is already prepared
       if (signature === lastSignatureRef.current && orderRef && orderMessage) {
         setCopyError(null);
         setStep("whatsapp");
         return;
       }
 
+      if (isLiveTenant) {
+        const response = await callCreateOrder({
+          restaurantId: storefront.restaurantId,
+          items: items.map((item) => ({
+            itemId: String(item.id),
+            quantity: item.quantity,
+          })),
+          customer: {
+            name: validation.sanitized.customerName,
+            phone: validation.sanitized.phone,
+            address: validation.sanitized.address,
+          },
+        });
+
+        const data = response.data;
+        lastSignatureRef.current = signature;
+        setOrderRef(data.orderRef);
+        setOrderMessage(data.orderMessage);
+        setServerTotals({
+          subtotal: data.subtotal,
+          deliveryFee: data.deliveryFee,
+          total: data.total,
+        });
+        setWhatsappUrl(data.whatsappUrl);
+        setWhatsappOpened(false);
+        setCopied(false);
+        setCopyError(null);
+        setStep("whatsapp");
+        onOrderPrepared(data.orderRef, true);
+        return;
+      }
+
+      // Public Demo flow: strictly client-side, never persisted, uses VITE_WHATSAPP_NUMBER only
       const ref = generateOrderReference();
       const message = formatWhatsAppOrderMessage({
         orderRef: ref,
         items,
         totals,
         customer: validation.sanitized,
+        restaurantName: storefront.name,
       });
       const url = buildWhatsAppOrderUrl(configuredWhatsAppNumber, message);
 
       lastSignatureRef.current = signature;
       setOrderRef(ref);
       setOrderMessage(message);
+      setServerTotals(null);
       setWhatsappUrl(url);
       setWhatsappOpened(false);
       setCopied(false);
       setCopyError(null);
       setStep("whatsapp");
-      onOrderPrepared(ref);
+      onOrderPrepared(ref, false);
+    } catch (err) {
+      setSubmitError(
+        getSafeFirebaseErrorMessage(
+          err,
+          "Unable to place order right now. Please check your details and retry."
+        )
+      );
     } finally {
       isSubmittingRef.current = false;
       setIsPreparing(false);
@@ -186,6 +254,8 @@ export function CartDrawer({
     setStep("cart");
     setOrderRef("");
     setOrderMessage("");
+    setServerTotals(null);
+    setSubmitError(null);
     setWhatsappUrl(null);
     setWhatsappOpened(false);
     setCopyError(null);
@@ -196,8 +266,11 @@ export function CartDrawer({
     if (step === "whatsapp") {
       setStep("cart");
     }
+    setSubmitError(null);
     onClose();
   };
+
+  const displayedTotals = serverTotals ?? totals;
 
   return (
     <AnimatePresence>
@@ -226,12 +299,16 @@ export function CartDrawer({
                 <span className="text-xl">🍔</span>
                 <h3 className="text-lg font-black uppercase tracking-wider text-white">
                   {step === "cart" && "Your Cart"}
-                  {step === "checkout" && "Demo Guest Checkout"}
-                  {step === "whatsapp" && "Send Test via WhatsApp"}
+                  {step === "checkout" &&
+                    (isLiveTenant ? "Guest Checkout" : "Demo Guest Checkout")}
+                  {step === "whatsapp" &&
+                    (isLiveTenant ? "Order Created" : "Send Test via WhatsApp")}
                 </h3>
-                <span className="rounded border border-[#FFB800]/50 bg-[#FFB800]/15 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-[#FFB800]">
-                  {DEMO_SITE_STATUS.badge}
-                </span>
+                {!isLiveTenant && (
+                  <span className="rounded border border-[#FFB800]/50 bg-[#FFB800]/15 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-[#FFB800]">
+                    {DEMO_SITE_STATUS.badge}
+                  </span>
+                )}
                 {step === "cart" && items.length > 0 && (
                   <span className="rounded-full bg-[#FFB800] px-2 py-0.5 text-xs font-black text-black">
                     {totals.itemCount}
@@ -255,9 +332,9 @@ export function CartDrawer({
                 {items.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center text-center">
                     <div className="text-6xl">🛒</div>
-                    <h4 className="mt-4 text-base font-bold text-white">Your cart is hungry!</h4>
-                    <p className="mt-1 max-w-[220px] text-xs text-white/50">
-                      Explore our burgers & cold gazouz, and pick your feast.
+                    <h4 className="mt-4 text-base font-bold text-white">Your cart is empty</h4>
+                    <p className="mt-1 max-w-[240px] text-xs text-white/50">
+                      Explore {storefront.name} menu items and add your favorites to get started.
                     </p>
                     <button
                       onClick={handleClose}
@@ -293,12 +370,12 @@ export function CartDrawer({
                               <span>{item.name}</span>
                               {item.isDrink && (
                                 <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
-                                  Gazouz
+                                  Drink
                                 </span>
                               )}
                             </div>
                             <div className="text-[11px] text-[#FFB800]">
-                              {formatCurrency(item.price)} each
+                              {formatCurrency(item.price, currencySymbol)} each
                             </div>
                             <div className="mt-2 flex items-center gap-2">
                               <button
@@ -333,73 +410,107 @@ export function CartDrawer({
                               </svg>
                             </button>
                             <span className="font-mono text-xs font-bold text-white">
-                              {formatCurrency(item.price * item.quantity)}
+                              {formatCurrency(item.price * item.quantity, currencySymbol)}
                             </span>
                           </div>
                         </motion.div>
                       ))}
 
-                      {/* Zid Gazouz Bared Quick Selector */}
-                      <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-white/[0.04] to-transparent p-3.5">
-                        <div className="mb-2.5 flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xl">🍾</span>
-                            <div>
-                              <div className="text-xs font-black uppercase text-white">Zid Gazouz Bared?</div>
-                              <div className="text-[10px] text-white/50">Ice-cold Tunisian sodas · $2.50</div>
-                            </div>
+                      {/* Live tenant upsells (only from tenant's own Firestore menu items) */}
+                      {isLiveTenant && upsellItems.length > 0 && onAddMenuItem && (
+                        <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-white/[0.04] to-transparent p-3.5">
+                          <div className="mb-2.5 text-xs font-black uppercase text-white">
+                            Add Extras
+                          </div>
+                          <div className="grid grid-cols-1 gap-2">
+                            {upsellItems.slice(0, 4).map((extra) => (
+                              <button
+                                key={extra.id}
+                                type="button"
+                                onClick={() => onAddMenuItem(extra)}
+                                className="flex items-center justify-between rounded-xl border border-white/10 bg-black/60 px-3 py-2 text-left transition hover:border-[#FFB800] hover:bg-[#FFB800]/10"
+                              >
+                                <div className="min-w-0 flex-1 pr-2">
+                                  <div className="truncate text-[11px] font-bold text-white">
+                                    {extra.name}
+                                  </div>
+                                  <div className="text-[10px] text-[#FFB800]">
+                                    {formatCurrency(extra.price, currencySymbol)}
+                                  </div>
+                                </div>
+                                <span className="text-[10px] font-black text-[#FFB800]">+ Add</span>
+                              </button>
+                            ))}
                           </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          {gazouzList.map((drink) => (
-                            <button
-                              key={drink.id}
-                              type="button"
-                              onClick={() => onAddDrink(drink)}
-                              className="group flex items-center justify-between rounded-xl border border-white/10 bg-black/60 px-3 py-2 text-left transition hover:border-[#FFB800] hover:bg-[#FFB800]/10"
-                            >
-                              <div className="flex min-w-0 flex-1 items-center gap-2">
-                                <img
-                                  src={drink.image}
-                                  alt={drink.name}
-                                  className="h-8 w-6 flex-shrink-0 object-contain drop-shadow"
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="truncate text-[11px] font-bold text-white">{drink.name}</div>
-                                  <div className="text-[9px] text-white/40">{drink.volume}</div>
+                      )}
+
+                      {/* Demo Upsells (Public Demo storefront only) */}
+                      {!isLiveTenant && (
+                        <>
+                          <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-white/[0.04] to-transparent p-3.5">
+                            <div className="mb-2.5 flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xl">🍾</span>
+                                <div>
+                                  <div className="text-xs font-black uppercase text-white">Zid Gazouz Bared?</div>
+                                  <div className="text-[10px] text-white/50">Ice-cold Tunisian sodas · $2.50</div>
                                 </div>
                               </div>
-                              <span className="ml-1 flex-shrink-0 text-[10px] font-black text-[#FFB800]">+ Add</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {gazouzList.map((drink) => (
+                                <button
+                                  key={drink.id}
+                                  type="button"
+                                  onClick={() => onAddDrink(drink)}
+                                  className="group flex items-center justify-between rounded-xl border border-white/10 bg-black/60 px-3 py-2 text-left transition hover:border-[#FFB800] hover:bg-[#FFB800]/10"
+                                >
+                                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                                    <img
+                                      src={drink.image}
+                                      alt={drink.name}
+                                      className="h-8 w-6 flex-shrink-0 object-contain drop-shadow"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate text-[11px] font-bold text-white">{drink.name}</div>
+                                      <div className="text-[9px] text-white/40">{drink.volume}</div>
+                                    </div>
+                                  </div>
+                                  <span className="ml-1 flex-shrink-0 text-[10px] font-black text-[#FFB800]">+ Add</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
 
-                      {/* Combo Suggestion Banner */}
-                      <div className="flex items-center justify-between rounded-2xl border border-dashed border-[#FFB800]/40 bg-[#FFB800]/5 p-3.5">
-                        <div className="flex items-center gap-2.5">
-                          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-black/40 p-1">
-                            <img src={friesImg} alt="French Fries" className="max-h-full max-w-full object-contain" />
+                          <div className="flex items-center justify-between rounded-2xl border border-dashed border-[#FFB800]/40 bg-[#FFB800]/5 p-3.5">
+                            <div className="flex items-center gap-2.5">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-black/40 p-1">
+                                <img src={friesImg} alt="French Fries" className="max-h-full max-w-full object-contain" />
+                              </div>
+                              <div>
+                                <div className="text-xs font-bold uppercase text-white">Combo It Up?</div>
+                                <div className="text-[10px] text-white/50">Add hot crispy fries for +$4.50</div>
+                              </div>
+                            </div>
+                            <button
+                              onClick={onAddCombo}
+                              className="rounded-full bg-[#FFB800] px-3 py-1.5 text-[11px] font-bold text-black hover:bg-white"
+                            >
+                              + Add
+                            </button>
                           </div>
-                          <div>
-                            <div className="text-xs font-bold uppercase text-white">Combo It Up?</div>
-                            <div className="text-[10px] text-white/50">Add hot crispy fries for +$4.50</div>
-                          </div>
-                        </div>
-                        <button
-                          onClick={onAddCombo}
-                          className="rounded-full bg-[#FFB800] px-3 py-1.5 text-[11px] font-bold text-black hover:bg-white"
-                        >
-                          + Add
-                        </button>
-                      </div>
+                        </>
+                      )}
                     </div>
 
                     {/* Summary */}
                     <div className="border-t border-white/10 pt-4">
                       <div className="flex justify-between text-xs text-white/60">
                         <span>Subtotal</span>
-                        <span className="font-mono text-white">{formatCurrency(totals.subtotal)}</span>
+                        <span className="font-mono text-white">
+                          {formatCurrency(totals.subtotal, currencySymbol)}
+                        </span>
                       </div>
                       <div className="mt-1 flex justify-between text-xs text-white/60">
                         <span>Delivery</span>
@@ -407,18 +518,22 @@ export function CartDrawer({
                           {totals.deliveryFee === 0 ? (
                             <span className="text-emerald-400">FREE</span>
                           ) : (
-                            formatCurrency(totals.deliveryFee)
+                            formatCurrency(totals.deliveryFee, currencySymbol)
                           )}
                         </span>
                       </div>
                       <div className="mt-3 flex justify-between border-t border-white/10 pt-3 text-base font-black uppercase text-white">
                         <span>Total</span>
-                        <span className="font-mono text-[#FFB800]">{formatCurrency(totals.total)}</span>
+                        <span className="font-mono text-[#FFB800]">
+                          {formatCurrency(totals.total, currencySymbol)}
+                        </span>
                       </div>
 
-                      <p className="mt-2 text-[11px] leading-snug text-white/55">
-                        <span className="font-bold text-[#FFB800]">Demo:</span> WhatsApp orders are test orders only, not real restaurant orders.
-                      </p>
+                      {!isLiveTenant && (
+                        <p className="mt-2 text-[11px] leading-snug text-white/55">
+                          <span className="font-bold text-[#FFB800]">Demo:</span> WhatsApp orders are test orders only, not real restaurant orders.
+                        </p>
+                      )}
 
                       <motion.button
                         whileHover={{ scale: 1.02 }}
@@ -449,20 +564,44 @@ export function CartDrawer({
                     <div className="mt-2 space-y-1 border-t border-white/10 pt-2 text-[11px] text-white/70">
                       <div className="flex justify-between">
                         <span>Subtotal</span>
-                        <span className="font-mono text-white">{formatCurrency(totals.subtotal)}</span>
+                        <span className="font-mono text-white">
+                          {formatCurrency(totals.subtotal, currencySymbol)}
+                        </span>
                       </div>
                       <div className="flex justify-between">
                         <span>Delivery Fee</span>
                         <span className="font-mono text-white">
-                          {totals.deliveryFee === 0 ? "FREE" : formatCurrency(totals.deliveryFee)}
+                          {totals.deliveryFee === 0
+                            ? "FREE"
+                            : formatCurrency(totals.deliveryFee, currencySymbol)}
                         </span>
                       </div>
                       <div className="flex justify-between pt-1 font-bold text-white">
                         <span>Total</span>
-                        <span className="font-mono text-[#FFB800]">{formatCurrency(totals.total)}</span>
+                        <span className="font-mono text-[#FFB800]">
+                          {formatCurrency(totals.total, currencySymbol)}
+                        </span>
                       </div>
                     </div>
                   </div>
+
+                  {isLiveTenant && !appCheckStatus.configured && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200"
+                    >
+                      {appCheckStatus.error}
+                    </div>
+                  )}
+
+                  {submitError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200"
+                    >
+                      {submitError}
+                    </div>
+                  )}
 
                   <div>
                     <label
@@ -542,15 +681,24 @@ export function CartDrawer({
                     )}
                   </div>
 
-                  <div
-                    role="note"
-                    className="rounded-xl border border-[#FFB800]/35 bg-[#FFB800]/10 p-3 text-[11px] leading-relaxed text-white/85"
-                  >
-                    <div className="font-bold uppercase tracking-wider text-[#FFB800]">
-                      Demo Test Order (WhatsApp)
+                  {isLiveTenant ? (
+                    <div
+                      role="note"
+                      className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-[11px] leading-relaxed text-white/75"
+                    >
+                      Your order totals are verified by {storefront.name} before a confirmation reference is generated.
                     </div>
-                    <p className="mt-1">{DEMO_SITE_STATUS.checkoutNotice}</p>
-                  </div>
+                  ) : (
+                    <div
+                      role="note"
+                      className="rounded-xl border border-[#FFB800]/35 bg-[#FFB800]/10 p-3 text-[11px] leading-relaxed text-white/85"
+                    >
+                      <div className="font-bold uppercase tracking-wider text-[#FFB800]">
+                        Demo Test Order (WhatsApp)
+                      </div>
+                      <p className="mt-1">{DEMO_SITE_STATUS.checkoutNotice}</p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="border-t border-white/10 pt-4">
@@ -569,34 +717,51 @@ export function CartDrawer({
                       type="submit"
                       className="flex-1 rounded-full bg-[#FFB800] py-3 text-xs font-black uppercase tracking-wider text-black transition hover:bg-white disabled:opacity-50"
                     >
-                      {isPreparing ? "Preparing..." : `Review Test Order (${formatCurrency(totals.total)})`}
+                      {isPreparing
+                        ? isLiveTenant
+                          ? "Submitting Order..."
+                          : "Preparing..."
+                        : isLiveTenant
+                        ? `Submit Order (${formatCurrency(totals.total, currencySymbol)})`
+                        : `Review Test Order (${formatCurrency(totals.total, currencySymbol)})`}
                     </motion.button>
                   </div>
                 </div>
               </form>
             )}
 
-            {/* STEP 3: READY TO SEND TEST ORDER VIA WHATSAPP (NEVER CLAIMS STORED OR RECEIVED) */}
+            {/* STEP 3: ORDER CONFIRMATION / WHATSAPP HANDOFF */}
             {step === "whatsapp" && (
               <div className="flex flex-1 flex-col justify-between overflow-y-auto py-4">
                 <div className="space-y-4">
-                  <div
-                    role="note"
-                    className="rounded-xl border border-[#FFB800]/40 bg-[#FFB800]/10 p-3 text-xs leading-relaxed text-white/90"
-                  >
-                    <span className="font-black uppercase tracking-wider text-[#FFB800]">Demo Notice: </span>
-                    {DEMO_SITE_STATUS.checkoutNotice}
-                  </div>
+                  {!isLiveTenant && (
+                    <div
+                      role="note"
+                      className="rounded-xl border border-[#FFB800]/40 bg-[#FFB800]/10 p-3 text-xs leading-relaxed text-white/90"
+                    >
+                      <span className="font-black uppercase tracking-wider text-[#FFB800]">Demo Notice: </span>
+                      {DEMO_SITE_STATUS.checkoutNotice}
+                    </div>
+                  )}
 
                   <div className="rounded-2xl border border-[#FFB800]/30 bg-[#FFB800]/5 p-4 text-center">
                     <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#FFB800]">
-                      Test Order Reference
+                      {isLiveTenant ? "Order Reference (Pending Confirmation)" : "Test Order Reference"}
                     </div>
                     <div className="mt-1 font-mono text-base font-black text-white">
                       {orderRef}
                     </div>
+                    {isLiveTenant && (
+                      <div className="mt-1 font-mono text-xs font-bold text-[#FFB800]">
+                        Authoritative Total: {formatCurrency(displayedTotals.total, currencySymbol)}
+                      </div>
+                    )}
                     <p className="mt-2 text-xs leading-relaxed text-white/75">
-                      {whatsappOpened
+                      {isLiveTenant
+                        ? whatsappOpened
+                          ? "WhatsApp was opened with your order details. The restaurant will confirm once reviewed."
+                          : "Your order is saved as Pending Restaurant Confirmation. Tap below to send it via WhatsApp."
+                        : whatsappOpened
                         ? "WhatsApp has been opened with your test message. This demo does not store or submit real restaurant orders."
                         : "Your test order has NOT been sent yet. Tap Send Test Order on WhatsApp below to preview or send the test message."}
                     </p>
@@ -604,20 +769,30 @@ export function CartDrawer({
 
                   <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 text-xs">
                     <div className="mb-2 font-bold uppercase tracking-wider text-[#FFB800]">
-                      Test Message Preview
+                      {isLiveTenant ? "Order Summary Message" : "Test Message Preview"}
                     </div>
                     <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-white/80">
                       {orderMessage}
                     </pre>
                   </div>
 
-                  {(!whatsappUrl || whatsappConfig.error) && (
+                  {!isLiveTenant && (!whatsappUrl || whatsappConfig.error) && (
                     <div
                       role="alert"
                       className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200"
                     >
                       {whatsappConfig.error ||
                         "WhatsApp destination number is unavailable. Use Copy Order Message below to test manually."}
+                    </div>
+                  )}
+
+                  {isLiveTenant && !whatsappUrl && (
+                    <div
+                      role="note"
+                      className="rounded-xl border border-white/15 bg-white/5 p-3 text-xs leading-relaxed text-white/75"
+                    >
+                      WhatsApp forwarding is not enabled for {storefront.name}. Your order reference{" "}
+                      <span className="font-mono font-bold text-[#FFB800]">{orderRef}</span> is saved.
                     </div>
                   )}
                 </div>
@@ -633,7 +808,15 @@ export function CartDrawer({
                       onClick={() => setWhatsappOpened(true)}
                       className="flex w-full items-center justify-center gap-2 rounded-full bg-[#FFB800] py-3 text-xs font-black uppercase tracking-wider text-black transition hover:bg-white"
                     >
-                      <span>{whatsappOpened ? "Re-open Test Order in WhatsApp" : "Send Test Order on WhatsApp"}</span>
+                      <span>
+                        {isLiveTenant
+                          ? whatsappOpened
+                            ? "Re-open Order in WhatsApp"
+                            : "Send Order on WhatsApp"
+                          : whatsappOpened
+                          ? "Re-open Test Order in WhatsApp"
+                          : "Send Test Order on WhatsApp"}
+                      </span>
                     </motion.a>
                   )}
 
@@ -649,13 +832,15 @@ export function CartDrawer({
                   )}
 
                   <div className="flex gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setStep("checkout")}
-                      className="flex-1 rounded-full border border-white/15 py-2.5 text-xs font-semibold text-white/80 hover:bg-white/10"
-                    >
-                      Edit Details
-                    </button>
+                    {!isLiveTenant && (
+                      <button
+                        type="button"
+                        onClick={() => setStep("checkout")}
+                        className="flex-1 rounded-full border border-white/15 py-2.5 text-xs font-semibold text-white/80 hover:bg-white/10"
+                      >
+                        Edit Details
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleFinishAndClear}

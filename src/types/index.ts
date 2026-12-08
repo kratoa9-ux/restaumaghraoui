@@ -5,7 +5,7 @@ export type User = {
 };
 
 export type CartItem = {
-  id: number;
+  id: string | number;
   name: string;
   price: number;
   cutUrl?: string;

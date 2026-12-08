@@ -31,12 +31,17 @@ export function roundCurrency(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-export function formatCurrency(value: number): string {
-  return `$${roundCurrency(value).toFixed(2)}`;
+export function formatCurrency(value: number, currencySymbol = "$"): string {
+  return `${currencySymbol}${roundCurrency(value).toFixed(2)}`;
 }
 
 export function calculateOrderTotals(
-  items: ReadonlyArray<Pick<CartItem, "price" | "quantity">>
+  items: ReadonlyArray<Pick<CartItem, "price" | "quantity">>,
+  deliveryConfig: { enabled: boolean; fee: number; freeThreshold: number } = {
+    enabled: true,
+    fee: DELIVERY_FEE,
+    freeThreshold: FREE_DELIVERY_THRESHOLD,
+  }
 ): OrderTotals {
   let rawSubtotal = 0;
   let itemCount = 0;
@@ -49,13 +54,22 @@ export function calculateOrderTotals(
   }
 
   const subtotal = roundCurrency(rawSubtotal);
+  const safeFee = Number.isFinite(deliveryConfig.fee) ? Math.max(0, deliveryConfig.fee) : 0;
+  const safeThreshold = Number.isFinite(deliveryConfig.freeThreshold)
+    ? Math.max(0, deliveryConfig.freeThreshold)
+    : 0;
   const deliveryFee =
-    subtotal === 0 || subtotal > FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE;
+    !deliveryConfig.enabled || subtotal === 0 || (safeThreshold > 0 && subtotal > safeThreshold)
+      ? 0
+      : roundCurrency(safeFee);
   const total = roundCurrency(subtotal + deliveryFee);
   const freeDeliveryRemaining =
-    subtotal === 0 || subtotal > FREE_DELIVERY_THRESHOLD
+    !deliveryConfig.enabled ||
+    subtotal === 0 ||
+    safeThreshold === 0 ||
+    subtotal > safeThreshold
       ? 0
-      : roundCurrency(FREE_DELIVERY_THRESHOLD - subtotal);
+      : roundCurrency(safeThreshold - subtotal);
 
   return {
     subtotal,
